@@ -825,7 +825,6 @@ export default function App() {
 
   const navItems = [
     { id: 'entry', label: 'Test Entry' },
-    { id: 'combine', label: '🏁 Combine' },
     { id: 'athletes', label: 'Athletes' },
     { id: 'profiles', label: '📊 Profiles' },
     { id: 'recentprs', label: '🔥 Recent PRs' },
@@ -873,7 +872,6 @@ export default function App() {
         {page === 'mphclub' && <MphClubPage athletes={athletes} results={results} />}
         {page === 'assessments' && <AssessmentsPage athletes={athletes} getAssessment={getAssessment} saveAssessment={saveAssessment} addAthlete={addAthlete} logResults={logResults} getTestById={getTestById} showNotification={showNotification} />}
         {page === 'adultprogram' && <AdultProgramPage athletes={athletes} results={results} getTestById={getTestById} adultPrograms={adultPrograms} autoTvMode={kiosk && initialTv === 'adult'} kiosk={kiosk} />}
-        {page === 'combine' && <CombinePage athletes={athletes} results={results} getTestById={getTestById} logCombineResult={logCombineResult} setCombineMember={setCombineMember} addAthlete={addAthlete} showNotification={showNotification} refreshData={loadData} />}
       </main>
       <style>{`* { box-sizing: border-box; } input, select, button { font-family: inherit; } input:focus, select:focus { outline: 2px solid #00d4ff; outline-offset: 2px; } input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; } input[type=number] { -moz-appearance: textfield; appearance: textfield; }`}</style>
     </div>
@@ -2141,6 +2139,10 @@ function RecentPRsPage({ athletes, results, getTestById, testDefs, onSelectAthle
   useEffect(() => { recentPRsMemory.view = view; recentPRsMemory.timeFrame = timeFrame; recentPRsMemory.filterTest = filterTest; recentPRsMemory.filterAthlete = filterAthlete; }, [view, timeFrame, filterTest, filterAthlete]);
   const [explorerTest, setExplorerTest] = useState('');
   const [explorerGender, setExplorerGender] = useState('all');
+  const [explorerClub, setExplorerClub] = useState('');
+  const [explorerClubGroup, setExplorerClubGroup] = useState('');
+  const explorerClubNames = [...new Set(athletes.filter(a => a.type === 'club' && a.club).map(a => a.club))].sort();
+  const explorerClubGroups = explorerClub ? [...new Set(athletes.filter(a => a.type === 'club' && a.club === explorerClub && a.club_group).map(a => a.club_group))].sort() : [];
   const [sessionDate, setSessionDate] = useState(new Date().toISOString().split('T')[0]);
   const [sessionTest, setSessionTest] = useState('');
   const [explorerAgeMin, setExplorerAgeMin] = useState(''); const [explorerAgeMax, setExplorerAgeMax] = useState('');
@@ -2166,16 +2168,25 @@ function RecentPRsPage({ athletes, results, getTestById, testDefs, onSelectAthle
       if (isNaN(val)) return;
       const a = athletes.find(x => x.id === r.athlete_id);
       if (!a) return;
-      if (explorerGender !== 'all') {
-        const g = (a.gender || '').toLowerCase();
-        if (explorerGender === 'female' && g !== 'female') return;
-        if (explorerGender === 'male' && g === 'female') return;
-      }
-      if (explorerAgeMin !== '' || explorerAgeMax !== '') {
-        const age = calculateAge(a.birthday);
-        if (age == null || isNaN(age)) return;
-        if (explorerAgeMin !== '' && age < parseInt(explorerAgeMin, 10)) return;
-        if (explorerAgeMax !== '' && age > parseInt(explorerAgeMax, 10)) return;
+      if (explorerClub) {
+        // Club view: only this club's athletes (optionally narrowed to one group).
+        // Gender / age filters don't apply here — club kids have no birthdays on file.
+        if (a.type !== 'club' || a.club !== explorerClub) return;
+        if (explorerClubGroup && a.club_group !== explorerClubGroup) return;
+      } else {
+        // General view: keep club athletes out so the normal leaderboards stay clean.
+        if ((a.type || 'athlete') === 'club') return;
+        if (explorerGender !== 'all') {
+          const g = (a.gender || '').toLowerCase();
+          if (explorerGender === 'female' && g !== 'female') return;
+          if (explorerGender === 'male' && g === 'female') return;
+        }
+        if (explorerAgeMin !== '' || explorerAgeMax !== '') {
+          const age = calculateAge(a.birthday);
+          if (age == null || isNaN(age)) return;
+          if (explorerAgeMin !== '' && age < parseInt(explorerAgeMin, 10)) return;
+          if (explorerAgeMax !== '' && age > parseInt(explorerAgeMax, 10)) return;
+        }
       }
       const key = r.athlete_id;
       if (!prMap[key]) {
@@ -2225,26 +2236,49 @@ function RecentPRsPage({ athletes, results, getTestById, testDefs, onSelectAthle
                 {testDefs.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             </div>
-            <div>
-              <label style={{ display: 'block', marginBottom: 6, fontSize: 12, color: '#888', textTransform: 'uppercase', letterSpacing: 1 }}>Gender</label>
-              <div style={{ display: 'flex', gap: 0, borderRadius: 8, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.1)' }}>
-                {[['all', 'All'], ['male', 'Boys'], ['female', 'Girls']].map(([v, l]) => (
-                  <button key={v} onClick={() => setExplorerGender(v)} style={{ padding: '10px 16px', background: explorerGender === v ? 'rgba(0,212,255,0.2)' : 'transparent', border: 'none', borderBottom: explorerGender === v ? '2px solid #00d4ff' : '2px solid transparent', color: explorerGender === v ? '#00d4ff' : '#666', fontWeight: explorerGender === v ? 700 : 400, cursor: 'pointer', fontSize: 13 }}>{l}</button>
-                ))}
+            {explorerClubNames.length > 0 && (
+              <div>
+                <label style={{ display: 'block', marginBottom: 6, fontSize: 12, color: '#888', textTransform: 'uppercase', letterSpacing: 1 }}>Club</label>
+                <select value={explorerClub} onChange={(e) => { setExplorerClub(e.target.value); setExplorerClubGroup(''); }} style={{ ...iStyle, fontSize: 14, borderColor: explorerClub ? '#8b5cf6' : 'rgba(255,255,255,0.2)' }}>
+                  <option value="">No club (all athletes)</option>
+                  {explorerClubNames.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
               </div>
-            </div>
-            <div>
-              <label style={{ display: 'block', marginBottom: 6, fontSize: 12, color: '#888', textTransform: 'uppercase', letterSpacing: 1 }}>Age</label>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            )}
+            {explorerClub && explorerClubGroups.length > 0 && (
+              <div>
+                <label style={{ display: 'block', marginBottom: 6, fontSize: 12, color: '#888', textTransform: 'uppercase', letterSpacing: 1 }}>Group</label>
                 <div style={{ display: 'flex', gap: 0, borderRadius: 8, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.1)' }}>
-                  {agePresets.map(([v, l]) => { const active = agePresetActive(v); return (<button key={v} onClick={() => applyAgePreset(v)} style={{ padding: '10px 14px', background: active ? 'rgba(0,212,255,0.2)' : 'transparent', border: 'none', borderBottom: active ? '2px solid #00d4ff' : '2px solid transparent', color: active ? '#00d4ff' : '#666', fontWeight: active ? 700 : 400, cursor: 'pointer', fontSize: 13 }}>{l}</button>); })}
+                  {[['', 'All'], ...explorerClubGroups.map(g => [g, g])].map(([v, l]) => (
+                    <button key={v || 'all'} onClick={() => setExplorerClubGroup(v)} style={{ padding: '10px 16px', background: explorerClubGroup === v ? 'rgba(139,92,246,0.25)' : 'transparent', border: 'none', borderBottom: explorerClubGroup === v ? '2px solid #8b5cf6' : '2px solid transparent', color: explorerClubGroup === v ? '#c4b5fd' : '#666', fontWeight: explorerClubGroup === v ? 700 : 400, cursor: 'pointer', fontSize: 13 }}>{l}</button>
+                  ))}
                 </div>
-                <input type="number" min="0" placeholder="Min" value={explorerAgeMin} onChange={(e) => setExplorerAgeMin(e.target.value)} onWheel={(e) => e.currentTarget.blur()} style={{ width: 60, padding: '9px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8, color: '#fff', fontSize: 14 }} />
-                <span style={{ color: '#666' }}>–</span>
-                <input type="number" min="0" placeholder="Max" value={explorerAgeMax} onChange={(e) => setExplorerAgeMax(e.target.value)} onWheel={(e) => e.currentTarget.blur()} style={{ width: 60, padding: '9px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8, color: '#fff', fontSize: 14 }} />
               </div>
-            </div>
-            {explorerTest && <div style={{ padding: '10px 16px', background: 'rgba(0,212,255,0.1)', borderRadius: 8, color: '#00d4ff', fontWeight: 700, fontSize: 14 }}>{explorerResults.length} athletes</div>}
+            )}
+            {!explorerClub && (
+              <div>
+                <label style={{ display: 'block', marginBottom: 6, fontSize: 12, color: '#888', textTransform: 'uppercase', letterSpacing: 1 }}>Gender</label>
+                <div style={{ display: 'flex', gap: 0, borderRadius: 8, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  {[['all', 'All'], ['male', 'Boys'], ['female', 'Girls']].map(([v, l]) => (
+                    <button key={v} onClick={() => setExplorerGender(v)} style={{ padding: '10px 16px', background: explorerGender === v ? 'rgba(0,212,255,0.2)' : 'transparent', border: 'none', borderBottom: explorerGender === v ? '2px solid #00d4ff' : '2px solid transparent', color: explorerGender === v ? '#00d4ff' : '#666', fontWeight: explorerGender === v ? 700 : 400, cursor: 'pointer', fontSize: 13 }}>{l}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {!explorerClub && (
+              <div>
+                <label style={{ display: 'block', marginBottom: 6, fontSize: 12, color: '#888', textTransform: 'uppercase', letterSpacing: 1 }}>Age</label>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 0, borderRadius: 8, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.1)' }}>
+                    {agePresets.map(([v, l]) => { const active = agePresetActive(v); return (<button key={v} onClick={() => applyAgePreset(v)} style={{ padding: '10px 14px', background: active ? 'rgba(0,212,255,0.2)' : 'transparent', border: 'none', borderBottom: active ? '2px solid #00d4ff' : '2px solid transparent', color: active ? '#00d4ff' : '#666', fontWeight: active ? 700 : 400, cursor: 'pointer', fontSize: 13 }}>{l}</button>); })}
+                  </div>
+                  <input type="number" min="0" placeholder="Min" value={explorerAgeMin} onChange={(e) => setExplorerAgeMin(e.target.value)} onWheel={(e) => e.currentTarget.blur()} style={{ width: 60, padding: '9px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8, color: '#fff', fontSize: 14 }} />
+                  <span style={{ color: '#666' }}>–</span>
+                  <input type="number" min="0" placeholder="Max" value={explorerAgeMax} onChange={(e) => setExplorerAgeMax(e.target.value)} onWheel={(e) => e.currentTarget.blur()} style={{ width: 60, padding: '9px 10px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8, color: '#fff', fontSize: 14 }} />
+                </div>
+              </div>
+            )}
+            {explorerTest && <div style={{ padding: '10px 16px', background: explorerClub ? 'rgba(139,92,246,0.15)' : 'rgba(0,212,255,0.1)', borderRadius: 8, color: explorerClub ? '#c4b5fd' : '#00d4ff', fontWeight: 700, fontSize: 14 }}>{explorerResults.length} athletes</div>}
           </div>
           {explorerTest && explorerResults.length > 0 ? (
             <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 12, border: '1px solid rgba(255,255,255,0.1)', overflow: 'hidden' }}>
@@ -2266,7 +2300,7 @@ function RecentPRsPage({ athletes, results, getTestById, testDefs, onSelectAthle
                     </div>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 15, ...(onSelectAthlete ? { color: '#00d4ff', cursor: 'pointer', textDecoration: 'underline', textDecorationColor: 'rgba(0,212,255,0.4)' } : {}) }} onClick={onSelectAthlete ? () => onSelectAthlete(row.athlete.id) : undefined}>{row.athlete.first_name} {row.athlete.last_name}</div>
-                      <div style={{ fontSize: 11, color: '#555' }}>{row.athlete.gender}{row.athlete.type === 'adult' ? ' · Adult' : ''}</div>
+                      <div style={{ fontSize: 11, color: '#555' }}>{row.athlete.gender}{row.athlete.type === 'adult' ? ' · Adult' : ''}{row.athlete.type === 'club' && row.athlete.club_group ? ` · ${row.athlete.club_group}` : ''}</div>
                     </div>
                     <div style={{ textAlign: 'center', fontSize: 14, color: '#aaa' }}>{age !== null ? age : ''}</div>
                     <div style={{ textAlign: 'right', fontSize: 18, fontWeight: 800, color: i === 0 ? '#00ff88' : '#00d4ff' }}>
