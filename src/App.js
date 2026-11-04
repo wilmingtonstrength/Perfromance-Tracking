@@ -693,7 +693,7 @@ export default function App() {
 
   const addAthlete = async (athlete) => {
     const age = athlete.birthday ? calculateAge(athlete.birthday) : null;
-    const { data, error } = await supabase.from('athletes').insert([{ first_name: athlete.firstName, last_name: athlete.lastName, email: athlete.email || '', phone: athlete.phone || '', birthday: athlete.birthday || null, age, gender: athlete.gender, status: 'Active', type: athlete.type || 'athlete' }]).select();
+    const { data, error } = await supabase.from('athletes').insert([{ first_name: athlete.firstName, last_name: athlete.lastName, email: athlete.email || '', phone: athlete.phone || '', birthday: athlete.birthday || null, age, gender: athlete.gender, status: 'Active', type: athlete.type || 'athlete', club: athlete.club || null, club_group: athlete.club_group || null }]).select();
     if (data) { setAthletes([...athletes, data[0]].sort((a, b) => a.first_name.localeCompare(b.first_name))); showNotification(athlete.firstName + ' ' + athlete.lastName + ' added!'); }
     if (error) showNotification('Error adding athlete', 'error');
     return data ? data[0] : null;
@@ -725,9 +725,15 @@ export default function App() {
   };
 
   const logResults = async (resultsToLog) => {
-    let prCount = 0; const newResults = [];
+    let prCount = 0; const newResults = []; const failed = [];
     for (const result of resultsToLog) {
       const td = getTestById(result.testId);
+      // Idempotency: if this exact entry (athlete + test + date + value) is already
+      // saved, skip it. Makes re-submitting after a partial failure safe — the ones
+      // that went through aren't duplicated, only the failures retry.
+      const already = results.find(r => r.athlete_id === result.athleteId && r.test_id === result.testId && String(r.test_date).slice(0, 10) === result.testDate && Math.abs(parseFloat(r.converted_value) - result.convertedValue) < 1e-6)
+        || newResults.find(r => r.athlete_id === result.athleteId && r.test_id === result.testId && Math.abs(parseFloat(r.converted_value) - result.convertedValue) < 1e-6);
+      if (already) { newResults.push(already); continue; }
       const prev = results.filter(r => r.athlete_id === result.athleteId && r.test_id === result.testId);
       let isPR = prev.length === 0;
       if (!isPR && td) {
@@ -742,12 +748,18 @@ export default function App() {
         insertRow.avg_time = result.avgTime;
         insertRow.drop_off_pct = result.dropOffPct;
       }
-      const { data } = await supabase.from('results').insert([insertRow]).select();
-      if (data) { newResults.push(data[0]); if (isPR) prCount++; }
+      // Insert and VERIFY it landed; retry once on a transient failure (slow backend).
+      let saved = null;
+      for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+        try { const res = await supabase.from('results').insert([insertRow]).select(); if (!res.error && res.data && res.data[0]) saved = res.data[0]; } catch {}
+        if (!saved && attempt === 0) await new Promise(r => setTimeout(r, 500));
+      }
+      if (saved) { newResults.push(saved); if (isPR) prCount++; } else { failed.push(result); }
     }
-    setResults([...results, ...newResults]);
-    if (prCount > 0) showNotification('🏆 ' + prCount + ' NEW PR' + (prCount > 1 ? 's' : '') + '! Results logged!', 'pr');
-    else showNotification(resultsToLog.length + ' result' + (resultsToLog.length > 1 ? 's' : '') + ' logged!');
+    if (newResults.length) setResults(prev => { const have = new Set(prev.map(r => r.id)); return [...prev, ...newResults.filter(r => !have.has(r.id))]; });
+    if (failed.length > 0) showNotification(`❌ ${failed.length} result${failed.length > 1 ? 's' : ''} did NOT save — nothing was cleared, press Submit again to retry`, 'error');
+    else if (prCount > 0) showNotification('🏆 ' + prCount + ' NEW PR' + (prCount > 1 ? 's' : '') + '! Results logged!', 'pr');
+    else showNotification(newResults.length + ' result' + (newResults.length !== 1 ? 's' : '') + ' logged!');
     return newResults;
   };
 
@@ -850,7 +862,7 @@ export default function App() {
       </header>
       {notification && (<div style={{ position: 'fixed', top: 80, left: '50%', transform: 'translateX(-50%)', padding: '16px 32px', background: notification.type === 'pr' ? 'linear-gradient(135deg, #00ff88 0%, #00cc6a 100%)' : 'linear-gradient(135deg, #00d4ff 0%, #0099cc 100%)', borderRadius: 8, color: '#0a1628', fontWeight: 700, fontSize: 16, zIndex: 1000, boxShadow: '0 10px 40px rgba(0,212,255,0.3)' }}>{notification.message}</div>)}
       <main style={{ maxWidth: 1200, margin: '0 auto', padding: '32px 24px' }}>
-        {page === 'entry' && <TestEntryPage athletes={athletes} results={results} logResults={logResults} getPR={getPR} getPRResult={getPRResult} getTestById={getTestById} getTestsForType={getTestsForType} />}
+        {page === 'entry' && <TestEntryPage athletes={athletes} results={results} logResults={logResults} getPR={getPR} getPRResult={getPRResult} getTestById={getTestById} getTestsForType={getTestsForType} addAthlete={addAthlete} />}
         {page === 'athletes' && <AthletesPage athletes={athletes} addAthlete={addAthlete} updateAthlete={updateAthlete} deleteAthlete={deleteAthlete} results={results} getPR={getPR} getPRResult={getPRResult} getTestById={getTestById} getTestsForType={getTestsForType} testDefs={testDefs} deleteResult={deleteResult} updateResult={updateResult} getAssessment={getAssessment} saveAssessment={saveAssessment} focusAthlete={focusAthlete} focusTest={focusTest} referrer={athletesReferrer} onReturnToReferrer={() => { setAthletesReferrer(null); setFocusTest(null); setPage('recentprs'); }} clearFocusAthlete={() => { setFocusAthlete(null); setFocusTest(null); }} />}
         {page === 'recentprs' && <RecentPRsPage athletes={athletes} results={results} getTestById={getTestById} testDefs={testDefs} onSelectAthlete={goToAthlete} onSelectResult={goToAthleteChart} />}
         {page === 'jumpcalc' && <JumpCalcPage athletes={athletes} setAthletes={setAthletes} results={results} logResults={logResults} getPR={getPR} showNotification={showNotification} />}
@@ -875,7 +887,7 @@ export default function App() {
 // carry a stale class into the next session.
 const TE_KEY = 'ws_testentry_v2';
 const TE_MAX_AGE_MS = 3 * 60 * 60 * 1000; // 3 hours
-function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getTestById, getTestsForType }) {
+function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getTestById, getTestsForType, addAthlete }) {
   // Read saved state ONCE on mount, only if it's fresh (< 3h old).
   const [saved] = useState(() => {
     try {
@@ -894,6 +906,8 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
   const [submitting, setSubmitting] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
   const [entryMode, setEntryMode] = useState(() => (saved && saved.entryMode) || 'athlete');
+  const [clubName, setClubName] = useState(() => (saved && saved.clubName) || '');
+  const [clubGroup, setClubGroup] = useState(() => (saved && saved.clubGroup) || '');
   const [restored, setRestored] = useState(() => !!(saved && Array.isArray(saved.athleteRows) && saved.athleteRows.length > 0));
 
   // One-time cleanup of the old persistence key.
@@ -903,9 +917,9 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
   useEffect(() => {
     try {
       if (selectedTests.length === 0 && athleteRows.length === 0) { window.localStorage.removeItem(TE_KEY); return; }
-      window.localStorage.setItem(TE_KEY, JSON.stringify({ testDate, entryMode, selectedTests, useKg, athleteRows, savedAt: Date.now() }));
+      window.localStorage.setItem(TE_KEY, JSON.stringify({ testDate, entryMode, clubName, clubGroup, selectedTests, useKg, athleteRows, savedAt: Date.now() }));
     } catch {}
-  }, [testDate, entryMode, selectedTests, useKg, athleteRows]);
+  }, [testDate, entryMode, clubName, clubGroup, selectedTests, useKg, athleteRows]);
 
   const clearSaved = () => { try { window.localStorage.removeItem(TE_KEY); } catch {} };
 
@@ -950,7 +964,12 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
       return isAdding ? [...prev, testId] : prev.filter(t => t !== testId);
     });
   };
-  const switchMode = (mode) => { setEntryMode(mode); setSelectedTests([]); setAthleteRows([]); };
+  // Club rosters (e.g. a softball club training block): pick a club + age group and
+  // load every athlete on that roster at once.
+  const clubList = [...new Set(athletes.filter(a => a.type === 'club' && a.club).map(a => a.club))].sort();
+  const clubGroups = clubName ? [...new Set(athletes.filter(a => a.type === 'club' && a.club === clubName && a.club_group).map(a => a.club_group))].sort() : [];
+  const clubRoster = (clubName && clubGroup) ? athletes.filter(a => a.type === 'club' && a.club === clubName && a.club_group === clubGroup).sort((x, y) => (x.first_name + ' ' + x.last_name).localeCompare(y.first_name + ' ' + y.last_name)) : [];
+  const switchMode = (mode) => { setEntryMode(mode); setSelectedTests([]); setAthleteRows([]); if (mode === 'club') { setClubName(clubList[0] || ''); setClubGroup(''); } };
   const addAthleteRow = (athleteId) => {
     if (!athleteId) return;
     setAthleteRows(prev => {
@@ -961,6 +980,16 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
     });
   };
   const removeAthleteRow = (index) => setAthleteRows(athleteRows.filter((_, i) => i !== index));
+  const loadClubRoster = () => { clubRoster.forEach(a => addAthleteRow(a.id)); };
+  // Last-second sign-up: create a new club athlete in the selected group and drop
+  // them straight into the entry grid, no trip to the Athletes page.
+  const [clubAddF, setClubAddF] = useState('');
+  const [clubAddL, setClubAddL] = useState('');
+  const quickAddClub = async () => {
+    if (!clubAddF.trim() || !clubName || !clubGroup) return;
+    const created = await addAthlete({ firstName: clubAddF.trim(), lastName: clubAddL.trim(), gender: 'Female', type: 'club', club: clubName, club_group: clubGroup });
+    if (created) { addAthleteRow(created.id); setClubAddF(''); setClubAddL(''); }
+  };
   const updateValue = (rowIndex, testId, value) => { const nr = [...athleteRows]; nr[rowIndex] = { ...nr[rowIndex], values: { ...nr[rowIndex].values, [testId]: value } }; setAthleteRows(nr); };
   // Reps entered next to a strength weight → Epley estimate on submit.
   const updateLiftReps = (rowIndex, testId, value) => { const nr = [...athleteRows]; nr[rowIndex] = { ...nr[rowIndex], reps: { ...(nr[rowIndex].reps || {}), [testId]: value } }; setAthleteRows(nr); };
@@ -1023,8 +1052,16 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
     if (toLog.length === 0) { alert('Please enter at least one value'); return; }
     setSubmitting(true);
     const logged = await logResults(toLog);
+    setSubmitting(false);
+    // Some inserts failed: keep everything on screen (and in autosave) so nothing is
+    // lost, and tell the coach plainly instead of pretending it all saved.
+    const failedCount = toLog.length - logged.length;
+    if (failedCount > 0) {
+      alert(`⚠️ ${failedCount} of ${toLog.length} did NOT save (backend hiccup). Your entries are still right here — just press Submit again to retry. The ones that already saved won't be duplicated.`);
+      return;
+    }
     setSubmittedResults(logged.map(r => { const a = athletes.find(x => x.id === r.athlete_id); const t = getTestById(r.test_id); return { athlete: (a ? a.first_name + ' ' + a.last_name : 'Unknown'), test: t ? t.name : r.test_id, value: r.converted_value, rawValue: r.raw_value, testDef: t, unit: t ? (t.display_unit || t.unit) : '', isPR: r.is_pr }; }));
-    setShowSummary(true); setSubmitting(false);
+    setShowSummary(true);
   };
 
   const iStyle = { padding: '12px 16px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8, color: '#fff', fontSize: 16 };
@@ -1104,7 +1141,29 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
       <div style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
         <button onClick={() => switchMode('athlete')} style={{ padding: '10px 24px', background: entryMode === 'athlete' ? 'linear-gradient(135deg, #00d4ff 0%, #0099cc 100%)' : 'rgba(255,255,255,0.05)', border: 'none', borderRadius: 8, color: entryMode === 'athlete' ? '#0a1628' : '#aaa', fontWeight: entryMode === 'athlete' ? 700 : 500, cursor: 'pointer', fontSize: 14 }}>Youth Athletes</button>
         <button onClick={() => switchMode('adult')} style={{ padding: '10px 24px', background: entryMode === 'adult' ? 'linear-gradient(135deg, #FFA500 0%, #cc8400 100%)' : 'rgba(255,255,255,0.05)', border: 'none', borderRadius: 8, color: entryMode === 'adult' ? '#0a1628' : '#aaa', fontWeight: entryMode === 'adult' ? 700 : 500, cursor: 'pointer', fontSize: 14 }}>Adult Clients</button>
+        {clubList.length > 0 && <button onClick={() => switchMode('club')} style={{ padding: '10px 24px', background: entryMode === 'club' ? 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)' : 'rgba(255,255,255,0.05)', border: 'none', borderRadius: 8, color: entryMode === 'club' ? '#fff' : '#aaa', fontWeight: entryMode === 'club' ? 700 : 500, cursor: 'pointer', fontSize: 14 }}>🥎 Club</button>}
       </div>
+      {entryMode === 'club' && (
+        <div style={{ background: 'rgba(139,92,246,0.06)', borderRadius: 12, padding: 20, marginBottom: 24, border: '1px solid rgba(139,92,246,0.3)' }}>
+          <h3 style={{ margin: '0 0 14px 0', color: '#a78bfa', fontSize: 14, textTransform: 'uppercase', letterSpacing: 2 }}>Club Roster</h3>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+            <select value={clubName} onChange={(e) => { setClubName(e.target.value); setClubGroup(''); }} style={{ ...iStyle, fontSize: 14 }}>
+              {clubList.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+            {clubGroups.map(g => (<button key={g} onClick={() => setClubGroup(g)} style={{ padding: '10px 18px', background: clubGroup === g ? 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)' : 'rgba(255,255,255,0.05)', border: clubGroup === g ? 'none' : '1px solid rgba(255,255,255,0.15)', borderRadius: 8, color: clubGroup === g ? '#fff' : '#aaa', fontWeight: clubGroup === g ? 700 : 500, cursor: 'pointer', fontSize: 14 }}>{g}</button>))}
+            {clubGroup && <button onClick={loadClubRoster} disabled={clubRoster.length > 0 && clubRoster.every(a => usedAthleteIds.includes(a.id))} style={{ padding: '10px 20px', background: (clubRoster.length > 0 && clubRoster.every(a => usedAthleteIds.includes(a.id))) ? 'rgba(255,255,255,0.08)' : 'linear-gradient(135deg, #00ff88 0%, #00cc6a 100%)', border: 'none', borderRadius: 8, color: (clubRoster.length > 0 && clubRoster.every(a => usedAthleteIds.includes(a.id))) ? '#667' : '#0a1628', fontWeight: 700, cursor: 'pointer', fontSize: 14 }}>{(clubRoster.length > 0 && clubRoster.every(a => usedAthleteIds.includes(a.id))) ? `✓ ${clubRoster.length} loaded` : `+ Add all ${clubRoster.length} ${clubGroup} girls`}</button>}
+          </div>
+          {clubGroup && (
+            <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: '#8ea3bc' }}>Last-second add to <b style={{ color: '#a78bfa' }}>{clubGroup}</b>:</span>
+              <input value={clubAddF} onChange={(e) => setClubAddF(e.target.value)} placeholder="First" style={{ ...iStyle, width: 120, fontSize: 14, padding: '9px 12px' }} />
+              <input value={clubAddL} onChange={(e) => setClubAddL(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') quickAddClub(); }} placeholder="Last" style={{ ...iStyle, width: 120, fontSize: 14, padding: '9px 12px' }} />
+              <button onClick={quickAddClub} disabled={!clubAddF.trim()} style={{ padding: '9px 18px', background: clubAddF.trim() ? 'linear-gradient(135deg, #00ff88 0%, #00cc6a 100%)' : 'rgba(255,255,255,0.08)', border: 'none', borderRadius: 8, color: clubAddF.trim() ? '#0a1628' : '#667', fontWeight: 700, cursor: 'pointer', fontSize: 14 }}>+ Add girl</button>
+            </div>
+          )}
+          {athleteRows.length > 0 && <div style={{ marginTop: 12, fontSize: 13, color: '#a78bfa' }}>{athleteRows.length} loaded. Now pick your tests below.</div>}
+        </div>
+      )}
       <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 12, padding: 24, marginBottom: 24, border: `1px solid ${entryMode === 'adult' ? 'rgba(255,165,0,0.2)' : 'rgba(255,255,255,0.1)'}` }}>
         <h3 style={{ margin: '0 0 16px 0', color: entryMode === 'adult' ? '#FFA500' : '#00d4ff', fontSize: 14, textTransform: 'uppercase', letterSpacing: 2 }}>Session Setup</h3>
         <div style={{ marginBottom: 16 }}><label style={{ display: 'block', marginBottom: 8, fontSize: 14, color: '#aaa' }}>Test Date</label><input type="date" value={testDate} onChange={(e) => setTestDate(e.target.value)} style={{ ...iStyle, width: 220 }} /></div>
@@ -1122,7 +1181,9 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
       {selectedTests.length > 0 && (
         <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 12, padding: 24, marginBottom: 24, border: '1px solid rgba(255,255,255,0.1)' }}>
           <h3 style={{ margin: '0 0 16px 0', color: entryMode === 'adult' ? '#FFA500' : '#00d4ff', fontSize: 14, textTransform: 'uppercase', letterSpacing: 2 }}>Add {entryMode === 'adult' ? 'Clients' : 'Athletes'} & Enter Results</h3>
-          <div style={{ marginBottom: 16 }}><AthleteSearchPicker athletes={athletes} value={null} onChange={(id) => { if (id) addAthleteRow(id); }} excludeIds={usedAthleteIds} placeholder={`Type a name, tap to add — keep going...`} filterType={entryMode} rapidAdd /></div>
+          {entryMode !== 'club' && (
+            <div style={{ marginBottom: 16 }}><AthleteSearchPicker athletes={athletes} value={null} onChange={(id) => { if (id) addAthleteRow(id); }} excludeIds={usedAthleteIds} placeholder={`Type a name, tap to add — keep going...`} filterType={entryMode} rapidAdd /></div>
+          )}
           {athleteRows.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
               <div style={{ display: 'flex', gap: 8, padding: '0 0 8px 0', borderBottom: '1px solid rgba(255,255,255,0.1)', marginBottom: 8, minWidth: 'fit-content' }}>
@@ -2847,7 +2908,7 @@ function RecordBoardPage({ athletes, results, testDefs, getTestById, autoTvMode,
       const rollupIds = ROLLUP_MAP[test.id];
       if (rollupIds) {
         athletes.forEach(a => {
-          if (a.type === 'adult') return;
+          if (a.type === 'adult' || a.type === 'club') return;
           const fullName = `${(a.first_name || '').trim()} ${(a.last_name || '').trim()}`.toLowerCase();
           if (EXCLUDED.includes(fullName)) return;
           const g = (a.gender || '').toLowerCase();
@@ -2865,7 +2926,7 @@ function RecordBoardPage({ athletes, results, testDefs, getTestById, autoTvMode,
       } else {
         results.forEach(r => {
           if (r.test_id !== test.id) return;
-          const a = athleteMap[r.athlete_id]; if (!a || a.type === 'adult') return;
+          const a = athleteMap[r.athlete_id]; if (!a || a.type === 'adult' || a.type === 'club') return;
           const fullName = `${(a.first_name || '').trim()} ${(a.last_name || '').trim()}`.toLowerCase();
           if (EXCLUDED.includes(fullName)) return;
           const g = (a.gender || '').toLowerCase();
@@ -3396,7 +3457,7 @@ function MphClubPage({ athletes, results }) {
   Object.entries(athleteBest).forEach(([aId, { val, date }]) => {
     const numId = typeof aId === 'string' ? parseInt(aId) : aId;
     const a = athletes.find(x => x.id === numId);
-    if (!a) return;
+    if (!a || (a.type || 'athlete') !== 'athlete') return; // youth only — exclude adult/club
     CLUB_MPHS.forEach(mph => {
       if (val >= mph) clubs[mph].push({ athlete: a, best: val, date });
     });
