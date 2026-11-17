@@ -286,12 +286,20 @@ function AthleteSearchPicker({ athletes, value, onChange, excludeIds = [], place
 
 /* ===================== FEET+INCHES INPUT ===================== */
 function FeetInchesInput({ value, onChange, style = {} }) {
-  const [feet, setFeet] = useState(''); const [inches, setInches] = useState(''); const [initialized, setInitialized] = useState(false);
+  const [feet, setFeet] = useState(''); const [inches, setInches] = useState('');
+  // Remember the last value we emitted so our OWN round-trip doesn't re-hydrate
+  // the fields. Without this, typing "6" in feet emits "72", which came back and
+  // forced a "0" into the inches box — so typing 5 next read as "50". Now feet
+  // stands alone (blank inches = 0 in), and we only re-read `value` on a real
+  // external change (editing an existing jump, or a reset to '').
+  const lastEmitted = useRef(null);
   useEffect(() => {
-    if (!initialized && value !== '' && value !== undefined && value !== null) { const total = parseFloat(value); if (!isNaN(total)) { setFeet(String(Math.floor(total / 12))); setInches(String(parseFloat((total % 12).toFixed(1)))); } setInitialized(true); }
-    else if (value === '' || value === undefined || value === null) { if (initialized) { setFeet(''); setInches(''); } }
-  }, [value, initialized]);
-  const handleChange = (nf, ni) => { setFeet(nf); setInches(ni); const f = nf !== '' ? parseInt(nf) : 0; const i = ni !== '' ? parseFloat(ni) : 0; onChange(nf === '' && ni === '' ? '' : String(f * 12 + i)); };
+    if (value === lastEmitted.current) return;
+    if (value === '' || value === undefined || value === null) { setFeet(''); setInches(''); }
+    else { const total = parseFloat(value); if (!isNaN(total)) { setFeet(String(Math.floor(total / 12))); const rem = parseFloat((total % 12).toFixed(1)); setInches(rem === 0 ? '' : String(rem)); } }
+    lastEmitted.current = value;
+  }, [value]);
+  const handleChange = (nf, ni) => { setFeet(nf); setInches(ni); const f = nf !== '' ? parseInt(nf) : 0; const i = ni !== '' ? parseFloat(ni) : 0; const emit = (nf === '' && ni === '') ? '' : String(f * 12 + i); lastEmitted.current = emit; onChange(emit); };
   const s = { width: 44, padding: '8px 4px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6, color: '#fff', fontSize: 14, textAlign: 'center', ...style };
   return (<div style={{ display: 'flex', gap: 2, alignItems: 'center', justifyContent: 'center' }}><input type="number" min="0" max="12" placeholder="ft" value={feet} onChange={(e) => handleChange(e.target.value, inches)} onWheel={preventScrollChange} style={s} /><span style={{ color: '#666', fontSize: 14 }}>'</span><input type="number" min="0" max="11.9" step="0.5" placeholder="in" value={inches} onChange={(e) => handleChange(feet, e.target.value)} onWheel={preventScrollChange} style={s} /><span style={{ color: '#666', fontSize: 14 }}>"</span></div>);
 }
