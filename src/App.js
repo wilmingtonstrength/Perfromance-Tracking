@@ -3578,9 +3578,29 @@ function AdultProgramPage({ athletes, results, getTestById, adultPrograms, autoT
     .map(p => ({ monthKey: p.month_key, label: p.label || p.month_key, warmup: (p.program && p.program.warmup) || [], movement: (p.program && p.program.movement) || {}, challenge: (p.program && p.program.challenge) || null }))
     .sort((a, b) => a.monthKey < b.monthKey ? 1 : -1);
 
-  // Default to the newest program dropped (that's the one the coach wants live),
-  // with older months a tap away in the picker.
-  const defaultKey = (routines[0] || {}).monthKey || currentMonthKey;
+  // 6-MONTH REPEAT: when the current month has no saved program, reuse the one
+  // from 6 months earlier (Jan = Jul, Feb = Aug, ... Jun = Dec), stepping back
+  // 6 months at a time until a saved month is found. So the page rolls over on
+  // the 1st by itself, forever. A saved row for a month always wins over the repeat.
+  if (routines.length && !routines.find(r => r.monthKey === currentMonthKey)) {
+    let y = now.getFullYear();
+    let m = now.getMonth() + 1;
+    let source = null;
+    for (let i = 0; i < 40 && !source; i++) {
+      m -= 6;
+      if (m < 1) { m += 12; y -= 1; }
+      const key = `${y}-${String(m).padStart(2, '0')}`;
+      source = routines.find(r => r.monthKey === key) || null;
+    }
+    if (source) {
+      routines.unshift({ ...source, monthKey: currentMonthKey, label: now.toLocaleString('en-US', { month: 'long', year: 'numeric' }) });
+      routines.sort((a, b) => a.monthKey < b.monthKey ? 1 : -1);
+    }
+  }
+
+  // Default to the current month (saved or repeated); otherwise the newest saved
+  // program. Older months stay a tap away in the picker.
+  const defaultKey = (routines.find(r => r.monthKey === currentMonthKey) || routines[0] || {}).monthKey || currentMonthKey;
   const [selectedMonthKey, setSelectedMonthKey] = useState(defaultKey);
   // Once the archive loads, if the picked month isn't present, jump to the newest.
   useEffect(() => {
