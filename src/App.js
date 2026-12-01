@@ -105,7 +105,7 @@ const estimateOneRepMax = ({ liftName, weight, reps }) => {
 
 // True for grinding strength lifts where a rep-max estimate is valid (not
 // Olympic lifts, which are technique/speed-limited).
-const isEstimableStrength = (t) => !!t && t.category === 'strength' && !isOlympicLift(t.name);
+const isEstimableStrength = (t) => !!t && t.category === 'strength' && t.unit !== 'reps' && !isOlympicLift(t.name);
 
 /* ===================== MULTI-REP (RSA SHUTTLE) HELPERS ===================== */
 const isMultiRepTest = (testDef) => {
@@ -941,6 +941,15 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
 
   const testSet = getTestsForType(entryMode);
   const anyStrength = selectedTests.some(tid => { const t = getTestById(tid); return t && t.allow_kg; });
+  // Reps box next to a lift weight is opt-in (off by default) — only used when estimating a 1RM off a rep max.
+  const [repEst, setRepEst] = useState(false);
+  const anyEstimable = selectedTests.some(tid => isEstimableStrength(getTestById(tid)));
+  const showRepsFor = (t) => repEst && isEstimableStrength(t);
+  const colWidthFor = (t) => isMultiRepTest(t) ? 360 : ((t && t.feet_inches) ? 130 : (t && t.row_time) ? 120 : showRepsFor(t) ? 150 : 100);
+  // One shared grid template for the header and every row so labels always sit directly above their inputs.
+  const entryCols = selectedTests.map(tid => colWidthFor(getTestById(tid)));
+  const entryGrid = '120px ' + entryCols.map(w => 'minmax(' + w + 'px, 1fr)').join(' ') + ' 32px';
+  const entryMinW = 120 + 32 + entryCols.reduce((a, b) => a + b, 0) + 8 * (entryCols.length + 1);
   const initValForTest = (tid) => { const t = getTestById(tid); if (isMultiRepTest(t)) return Array(getMultiRepCount(t)).fill(''); return ''; };
   // Functional setState updaters so rapid voice-driven calls (multiple athletes in one
   // breath) don't clobber each other via stale closures.
@@ -1041,7 +1050,7 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
         // Strength lift with reps entered → Epley estimated 1RM (2+ reps).
         const repsIn = row.reps ? row.reps[testId] : '';
         const repN = Math.round(parseFloat(repsIn));
-        if (isEstimableStrength(testDef) && Number.isFinite(repN) && repN >= 2) {
+        if (showRepsFor(testDef) && Number.isFinite(repN) && repN >= 2) {
           const weightLbs = cv; // cv already kg→lbs converted if needed
           const e = estimateOneRepMax({ liftName: testDef.name, weight: weightLbs, reps: repN });
           if (e.ok && e.postable && e.oneRepMax) {
@@ -1183,6 +1192,7 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
           </div>
         ))}
         {anyStrength && (<div style={{ marginTop: 16 }}><label style={{ display: 'block', marginBottom: 8, fontSize: 14, color: '#aaa' }}>Strength Unit <span style={{ color: '#555', fontSize: 12 }}>(always stored as lbs)</span></label><div style={{ display: 'flex', gap: 8, width: 200 }}><button onClick={() => setUseKg(false)} style={{ flex: 1, padding: '10px', background: !useKg ? '#00d4ff' : 'rgba(255,255,255,0.1)', border: 'none', borderRadius: 8, color: !useKg ? '#0a1628' : '#fff', fontWeight: 600, cursor: 'pointer' }}>LBS</button><button onClick={() => setUseKg(true)} style={{ flex: 1, padding: '10px', background: useKg ? '#00d4ff' : 'rgba(255,255,255,0.1)', border: 'none', borderRadius: 8, color: useKg ? '#0a1628' : '#fff', fontWeight: 600, cursor: 'pointer' }}>KG</button></div>{useKg && <div style={{ marginTop: 8, fontSize: 12, color: '#00d4ff' }}>Entering in kg — auto-converts to lbs on save</div>}</div>)}
+        {anyEstimable && (<div style={{ marginTop: 16 }}><button onClick={() => setRepEst(!repEst)} style={{ padding: '10px 16px', background: repEst ? 'rgba(255,165,0,0.2)' : 'rgba(255,255,255,0.05)', border: repEst ? '1px solid #FFA500' : '1px solid rgba(255,255,255,0.15)', borderRadius: 8, color: repEst ? '#FFA500' : '#aaa', fontWeight: 600, cursor: 'pointer', fontSize: 13 }}>{repEst ? '✓ Estimating 1RM from reps' : '+ Estimate 1RM from reps'}</button>{repEst && <div style={{ marginTop: 8, fontSize: 12, color: '#888' }}>Enter weight and reps (2–10). Leave reps blank for a tested max.</div>}</div>)}
       </div>
       {selectedTests.length > 0 && (
         <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 12, padding: 24, marginBottom: 24, border: '1px solid rgba(255,255,255,0.1)' }}>
@@ -1192,22 +1202,22 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
           )}
           {athleteRows.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
-              <div style={{ display: 'flex', gap: 8, padding: '0 0 8px 0', borderBottom: '1px solid rgba(255,255,255,0.1)', marginBottom: 8, minWidth: 'fit-content' }}>
-                <div style={{ minWidth: 140, fontSize: 12, color: entryMode === 'adult' ? '#FFA500' : '#00d4ff', textTransform: 'uppercase', letterSpacing: 1 }}>Name</div>
-                {selectedTests.map(tid => { const t = getTestById(tid); const headerUnit = t && t.allow_kg && useKg ? 'kg' : ''; const colW = isMultiRepTest(t) ? 360 : ((t && t.feet_inches) ? 130 : (t && t.row_time) ? 120 : isEstimableStrength(t) ? 150 : 100); return (<div key={tid} style={{ minWidth: colW, flex: 1, fontSize: 11, color: entryMode === 'adult' ? '#FFA500' : '#00d4ff', textTransform: 'uppercase', letterSpacing: 1, textAlign: 'center' }}>{t ? t.name : tid}{headerUnit && <span style={{ color: '#f0a500', display: 'block', fontSize: 10 }}>{headerUnit}</span>}{isMultiRepTest(t) && <span style={{ display: 'block', fontSize: 9, color: '#888', letterSpacing: 0, textTransform: 'none', marginTop: 2 }}>{getMultiRepCount(t)} reps · all required</span>}{isEstimableStrength(t) && <span style={{ display: 'block', fontSize: 9, color: '#888', letterSpacing: 0, textTransform: 'none', marginTop: 2 }}>weight × reps → est 1RM</span>}</div>); })}
-                <div style={{ width: 32 }}></div>
+              <div style={{ minWidth: entryMinW }}>
+              <div style={{ display: 'grid', gridTemplateColumns: entryGrid, gap: 8, alignItems: 'end', padding: '0 0 8px 0', borderBottom: '1px solid rgba(255,255,255,0.1)', marginBottom: 8 }}>
+                <div style={{ minWidth: 0, fontSize: 12, color: entryMode === 'adult' ? '#FFA500' : '#00d4ff', textTransform: 'uppercase', letterSpacing: 1 }}>Name</div>
+                {selectedTests.map(tid => { const t = getTestById(tid); const headerUnit = t && t.allow_kg && useKg ? 'kg' : ''; return (<div key={tid} style={{ minWidth: 0, fontSize: 11, color: entryMode === 'adult' ? '#FFA500' : '#00d4ff', textTransform: 'uppercase', letterSpacing: 1, textAlign: 'center' }}>{t ? t.name : tid}{headerUnit && <span style={{ color: '#f0a500', display: 'block', fontSize: 10 }}>{headerUnit}</span>}{isMultiRepTest(t) && <span style={{ display: 'block', fontSize: 9, color: '#888', letterSpacing: 0, textTransform: 'none', marginTop: 2 }}>{getMultiRepCount(t)} reps · all required</span>}{showRepsFor(t) && <span style={{ display: 'block', fontSize: 9, color: '#888', letterSpacing: 0, textTransform: 'none', marginTop: 2 }}>weight × reps → est 1RM</span>}</div>); })}
+                <div></div>
               </div>
               {athleteRows.map((row, rowIndex) => {
                 const athlete = athletes.find(a => a.id === row.athleteId);
                 return (
-                  <div key={row.athleteId} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.05)', minWidth: 'fit-content' }}>
-                    <div style={{ minWidth: 140 }}><div style={{ fontWeight: 600, fontSize: 14, color: '#e8e8e8' }}>{athlete ? athlete.first_name : ''}</div><div style={{ fontSize: 11, color: '#666' }}>{athlete ? athlete.last_name : ''}</div></div>
+                  <div key={row.athleteId} style={{ display: 'grid', gridTemplateColumns: entryGrid, gap: 8, alignItems: 'center', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                    <div style={{ minWidth: 0, overflow: 'hidden' }}><div style={{ fontWeight: 600, fontSize: 14, color: '#e8e8e8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{athlete ? athlete.first_name : ''}</div><div style={{ fontSize: 11, color: '#666', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{athlete ? athlete.last_name : ''}</div></div>
                     {selectedTests.map(tid => {
                       const t = getTestById(tid); const pr = getPR(row.athleteId, tid); const prR = getPRResult(row.athleteId, tid);
                       const useFtIn = t && t.feet_inches; const isRowTest = t && t.row_time; const isMR = isMultiRepTest(t);
-                      const colW = isMR ? 360 : (useFtIn ? 130 : isRowTest ? 120 : isEstimableStrength(t) ? 150 : 100);
                       const prDisplay = pr !== null ? (t && t.allow_kg && useKg ? Math.round(pr / 2.205) + ' kg' : (prR && t.convert_formula ? formatWithRaw(t, pr, prR.raw_value) : formatResultWithUnit(t, pr))) : null;
-                      return (<div key={tid} style={{ minWidth: colW, flex: 1 }}>
+                      return (<div key={tid} style={{ minWidth: 0 }}>
                         {isMR ? (() => {
                           const repCount = getMultiRepCount(t);
                           const arr = Array.isArray(row.values[tid]) ? row.values[tid] : Array(repCount).fill('');
@@ -1229,7 +1239,7 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
                               )}
                             </div>
                           );
-                        })() : useFtIn ? <FeetInchesInput value={row.values[tid]} onChange={(val) => updateValue(rowIndex, tid, val)} /> : isRowTest ? <RowTimeInput value={row.values[tid]} onChange={(val) => updateValue(rowIndex, tid, val)} /> : isEstimableStrength(t) ? (() => {
+                        })() : useFtIn ? <FeetInchesInput value={row.values[tid]} onChange={(val) => updateValue(rowIndex, tid, val)} /> : isRowTest ? <RowTimeInput value={row.values[tid]} onChange={(val) => updateValue(rowIndex, tid, val)} /> : showRepsFor(t) ? (() => {
                           const inpStyle = { padding: '8px 4px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6, color: '#fff', fontSize: 14, textAlign: 'center' };
                           const repsIn = (row.reps || {})[tid] || '';
                           const wv = parseFloat(row.values[tid]); const rv = Math.round(parseFloat(repsIn));
@@ -1244,7 +1254,7 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
                             {Number.isFinite(rv) && rv === 1 && <div style={{ fontSize: 10, color: '#888', textAlign: 'center', marginTop: 3 }}>tested single</div>}
                             {Number.isFinite(rv) && rv > 10 && <div style={{ fontSize: 10, color: '#FFA500', textAlign: 'center', marginTop: 3 }}>volume — no max</div>}
                           </div>);
-                        })() : <input type="number" step="0.01" placeholder={t && t.allow_kg && useKg ? 'kg' : (t ? t.unit : 'val')} value={row.values[tid] || ''} onChange={(e) => updateValue(rowIndex, tid, e.target.value)} onWheel={preventScrollChange} style={{ width: '100%', padding: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6, color: '#fff', fontSize: 14, textAlign: 'center' }} />}
+                        })() : <input type="number" step="0.01" placeholder={t && t.allow_kg && useKg ? 'kg' : (t ? t.unit : 'val')} value={row.values[tid] || ''} onChange={(e) => updateValue(rowIndex, tid, e.target.value)} onWheel={preventScrollChange} style={{ width: '100%', boxSizing: 'border-box', padding: '8px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6, color: '#fff', fontSize: 14, textAlign: 'center' }} />}
                         {prDisplay !== null && <div style={{ fontSize: 10, color: '#666', textAlign: 'center', marginTop: 2 }}>{isMR ? 'PR avg' : 'PR'}: {prDisplay}</div>}
                       </div>);
                     })}
@@ -1252,6 +1262,7 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
                   </div>
                 );
               })}
+              </div>
             </div>
           )}
           {athleteRows.length === 0 && <div style={{ padding: 24, textAlign: 'center', color: '#666' }}>Search and add {entryMode === 'adult' ? 'clients' : 'athletes'} above</div>}
