@@ -1077,6 +1077,10 @@ function TestEntryPage({ athletes, results, logResults, getPR, getPRResult, getT
     }
     setSubmittedResults(logged.map(r => { const a = athletes.find(x => x.id === r.athlete_id); const t = getTestById(r.test_id); return { athlete: (a ? a.first_name + ' ' + a.last_name : 'Unknown'), test: t ? t.name : r.test_id, value: r.converted_value, rawValue: r.raw_value, testDef: t, unit: t ? (t.display_unit || t.unit) : '', isPR: r.is_pr }; }));
     setShowSummary(true);
+    // Everything saved: clear this group's athletes now (screen + autosave), so leaving
+    // Test Entry and coming back, or starting the next group, never brings them back.
+    // The selected tests and date stay for the next group.
+    setAthleteRows([]); setRestored(false);
   };
 
   const iStyle = { padding: '12px 16px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8, color: '#fff', fontSize: 16 };
