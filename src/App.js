@@ -2415,7 +2415,8 @@ function RecentPRsPage({ athletes, results, getTestById, testDefs, onSelectAthle
 function JumpCalcPage({ athletes, setAthletes, results, logResults, getPR, showNotification }) {
   const [testDate, setTestDate] = useState(new Date().toISOString().split('T')[0]);
   const [rows, setRows] = useState([]); const [saving, setSaving] = useState(false);
-  const addRow = (athleteId) => { const athlete = athletes.find(a => a.id === athleteId); if (!athlete || rows.find(r => r.athleteId === athleteId)) return; const reach = athlete.standing_reach || null; setRows([...rows, { athleteId, reachFeet: reach ? String(Math.floor(reach / 12)) : '', reachInches: reach ? String(parseFloat((reach % 12).toFixed(1))) : '', touchFeet: '', touchInches: '', saved: false }]); };
+  const [lastSaved, setLastSaved] = useState([]);
+  const addRow = (athleteId) => { setLastSaved([]); const athlete = athletes.find(a => a.id === athleteId); if (!athlete || rows.find(r => r.athleteId === athleteId)) return; const reach = athlete.standing_reach || null; setRows([...rows, { athleteId, reachFeet: reach ? String(Math.floor(reach / 12)) : '', reachInches: reach ? String(parseFloat((reach % 12).toFixed(1))) : '', touchFeet: '', touchInches: '', saved: false }]); };
   const updateRow = (index, field, value) => { const nr = [...rows]; nr[index][field] = value; nr[index].saved = false; setRows(nr); };
   const removeRow = (index) => setRows(rows.filter((_, i) => i !== index));
   const getReachTotal = (row) => (row.reachFeet !== '' && row.reachInches !== '') ? parseInt(row.reachFeet) * 12 + parseFloat(row.reachInches) : null;
@@ -2426,9 +2427,14 @@ function JumpCalcPage({ athletes, setAthletes, results, logResults, getPR, showN
     setSaving(true);
     const toSave = rows.filter(r => getJumpResult(r) !== null && !r.saved);
     for (const row of toSave) { const athlete = athletes.find(a => a.id === row.athleteId); const reachTotal = getReachTotal(row); if (reachTotal !== null && reachTotal !== athlete?.standing_reach) { await supabase.from('athletes').update({ standing_reach: reachTotal }).eq('id', row.athleteId); setAthletes(prev => prev.map(a => a.id === row.athleteId ? { ...a, standing_reach: reachTotal } : a)); } }
+    // Old PR is read before saving, so the summary can show it under the new one.
+    const summary = toSave.map(row => { const athlete = athletes.find(a => a.id === row.athleteId); const value = getJumpResult(row); const oldPR = getPR(row.athleteId, 'approach_jump'); return { athleteId: row.athleteId, name: `${athlete?.first_name || ''} ${athlete?.last_name || ''}`.trim(), value, oldPR, isPR: oldPR === null || value > oldPR }; });
     const resultsToLog = toSave.map(row => ({ athleteId: row.athleteId, testId: 'approach_jump', testDate, rawValue: getJumpResult(row), convertedValue: getJumpResult(row), unit: 'inches' }));
     if (resultsToLog.length > 0) await logResults(resultsToLog);
-    setRows(rows.map(r => ({ ...r, saved: getJumpResult(r) !== null ? true : r.saved }))); setSaving(false);
+    // Clear the group that just saved so the next group starts fresh; keep anyone still missing a touch height.
+    const savedIds = toSave.map(r => r.athleteId);
+    setRows(rows.filter(r => !savedIds.includes(r.athleteId)));
+    setLastSaved(summary); setSaving(false);
   };
   const savedCount = rows.filter(r => r.saved).length; const readyCount = rows.filter(r => getJumpResult(r) !== null && !r.saved).length;
   const iStyle = { padding: '10px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8, color: '#fff', fontSize: 16, textAlign: 'center' };
@@ -2444,13 +2450,20 @@ function JumpCalcPage({ athletes, setAthletes, results, logResults, getPR, showN
             <div><div style={{ fontWeight: 600, fontSize: 14 }}>{athlete?.first_name}</div><div style={{ fontSize: 11, color: '#666' }}>{athlete?.last_name}</div></div>
             <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}><input type="number" min="0" max="10" placeholder="ft" value={row.reachFeet} onChange={(e) => updateRow(index, 'reachFeet', e.target.value)} onWheel={preventScrollChange} style={{ width: 48, ...iStyle, padding: '8px 4px', fontSize: 14 }} /><span style={{ color: '#666', fontSize: 14 }}>'</span><input type="number" min="0" max="11.9" step="0.5" placeholder="in" value={row.reachInches} onChange={(e) => updateRow(index, 'reachInches', e.target.value)} onWheel={preventScrollChange} style={{ width: 48, ...iStyle, padding: '8px 4px', fontSize: 14 }} /><span style={{ color: '#666', fontSize: 14 }}>"</span></div>
             <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}><input type="number" min="0" max="12" placeholder="ft" value={row.touchFeet} onChange={(e) => updateRow(index, 'touchFeet', e.target.value)} onWheel={preventScrollChange} style={{ width: 48, ...iStyle, padding: '8px 6px' }} /><span style={{ color: '#888', fontSize: 16 }}>'</span><input type="number" min="0" max="11.9" step="0.5" placeholder="in" value={row.touchInches} onChange={(e) => updateRow(index, 'touchInches', e.target.value)} onWheel={preventScrollChange} style={{ width: 48, ...iStyle, padding: '8px 6px' }} /><span style={{ color: '#888', fontSize: 16 }}>"</span></div>
-            <div style={{ textAlign: 'center' }}>{jumpResult !== null ? (<div><span style={{ fontSize: 22, fontWeight: 800, color: row.saved ? '#00ff88' : (isNewPR || isFirst) ? '#ffd700' : '#00d4ff' }}>{jumpResult}"</span>{row.saved && <span style={{ fontSize: 11, color: '#00ff88', display: 'block' }}>✓</span>}{!row.saved && isNewPR && <span style={{ fontSize: 10, color: '#ffd700', display: 'block' }}>PR!</span>}{!row.saved && currentPR !== null && !isNewPR && <span style={{ fontSize: 10, color: '#666', display: 'block' }}>PR: {currentPR}"</span>}</div>) : <span style={{ color: '#444' }}>—</span>}</div>
+            <div style={{ textAlign: 'center' }}>{jumpResult !== null ? (<div><span style={{ fontSize: 22, fontWeight: 800, color: row.saved ? '#00ff88' : (isNewPR || isFirst) ? '#ffd700' : '#00d4ff' }}>{jumpResult}"</span>{row.saved && <span style={{ fontSize: 11, color: '#00ff88', display: 'block' }}>✓</span>}{!row.saved && isNewPR && <span style={{ fontSize: 10, color: '#ffd700', display: 'block' }}>PR!</span>}{!row.saved && isNewPR && <span style={{ fontSize: 10, color: '#888', display: 'block' }}>Old PR: {currentPR}"</span>}{!row.saved && currentPR !== null && !isNewPR && <span style={{ fontSize: 10, color: '#666', display: 'block' }}>PR: {currentPR}"</span>}</div>) : <span style={{ color: '#444' }}>—</span>}</div>
             <button onClick={() => removeRow(index)} style={{ padding: '4px 8px', background: 'rgba(255,100,100,0.15)', border: 'none', borderRadius: 4, color: '#ff6666', cursor: 'pointer', fontSize: 14 }}>×</button>
           </div>); })}
       </div>
       {readyCount > 0 && (<button onClick={saveAll} disabled={saving} style={{ width: '100%', padding: '20px 32px', background: saving ? 'rgba(255,255,255,0.1)' : 'linear-gradient(135deg, #00ff88 0%, #00cc6a 100%)', border: 'none', borderRadius: 12, color: '#0a1628', fontSize: 20, fontWeight: 800, cursor: saving ? 'default' : 'pointer', textTransform: 'uppercase', letterSpacing: 2 }}>{saving ? 'Saving...' : `Save ${readyCount} Result${readyCount !== 1 ? 's' : ''}`}</button>)}
       {savedCount > 0 && readyCount === 0 && <div style={{ textAlign: 'center', padding: 24, color: '#00ff88', fontWeight: 600 }}>All {savedCount} results saved!</div>}
-      {rows.length === 0 && <div style={{ textAlign: 'center', padding: 48, color: '#666' }}><p style={{ fontSize: 18 }}>Add athletes above to start calculating jumps.</p></div>}
+      {lastSaved.length > 0 && (<div style={{ background: 'rgba(0,255,136,0.06)', border: '1px solid rgba(0,255,136,0.2)', borderRadius: 12, padding: 16, marginBottom: 24 }}>
+        <div style={{ color: '#00ff88', fontWeight: 700, marginBottom: 10 }}>✓ Saved {lastSaved.length} jump{lastSaved.length !== 1 ? 's' : ''}. Add the next group above.</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{lastSaved.map(s => (<div key={s.athleteId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.03)' }}>
+          <span style={{ fontWeight: 600 }}>{s.name}</span>
+          <span style={{ textAlign: 'right' }}><span style={{ fontSize: 18, fontWeight: 800, color: s.isPR ? '#ffd700' : '#00d4ff' }}>{s.value}"</span>{s.isPR && <span style={{ fontSize: 11, color: '#ffd700', fontWeight: 700, marginLeft: 6 }}>{s.oldPR === null ? 'FIRST' : 'PR!'}</span>}{s.oldPR !== null && <span style={{ fontSize: 11, color: '#888', display: 'block' }}>{s.isPR ? 'Old PR' : 'PR'}: {s.oldPR}"</span>}</span>
+        </div>))}</div>
+      </div>)}
+      {rows.length === 0 && lastSaved.length === 0 && <div style={{ textAlign: 'center', padding: 48, color: '#666' }}><p style={{ fontSize: 18 }}>Add athletes above to start calculating jumps.</p></div>}
     </div>
   );
 }
@@ -2969,11 +2982,13 @@ function RecordBoardPage({ athletes, results, testDefs, getTestById, autoTvMode,
           const fullName = `${(a.first_name || '').trim()} ${(a.last_name || '').trim()}`.toLowerCase();
           if (EXCLUDED.includes(fullName)) return;
           const g = (a.gender || '').toLowerCase();
-          const isMatch = genderFilter === 'boys' ? !g.startsWith('f') : g.startsWith('f');
-          if (!isMatch) return;
+          // Boys' board is open: a girl whose mark earns a top-5 spot shows there too. Girls' board stays girls only.
+          const isGirl = g.startsWith('f');
+          if (genderFilter !== 'boys' && !isGirl) return;
+          const girlOnBoys = genderFilter === 'boys' && isGirl;
           const best = getRollupBest(a.id, rollupIds);
           if (best === null) return;
-          const entry = { name: `${a.first_name} ${(a.last_name || '').charAt(0)}`, value: best };
+          const entry = { name: `${a.first_name} ${(a.last_name || '').charAt(0)}`, value: best, girlOnBoys };
           records[test.id]['hs'].push(entry);
           const rollupResults = results.filter(r => r.athlete_id === a.id && rollupIds.includes(r.test_id));
           const firstDate = rollupResults.length > 0 ? rollupResults.sort((x, y) => new Date(x.test_date) - new Date(y.test_date))[0].test_date : null;
@@ -2987,12 +3002,14 @@ function RecordBoardPage({ athletes, results, testDefs, getTestById, autoTvMode,
           const fullName = `${(a.first_name || '').trim()} ${(a.last_name || '').trim()}`.toLowerCase();
           if (EXCLUDED.includes(fullName)) return;
           const g = (a.gender || '').toLowerCase();
-          const isMatch = genderFilter === 'boys' ? !g.startsWith('f') : g.startsWith('f');
-          if (!isMatch) return;
+          // Boys' board is open: a girl whose mark earns a top-5 spot shows there too. Girls' board stays girls only.
+          const isGirl = g.startsWith('f');
+          if (genderFilter !== 'boys' && !isGirl) return;
+          const girlOnBoys = genderFilter === 'boys' && isGirl;
           const val = parseFloat(r.converted_value || r.raw_value); if (isNaN(val)) return;
           const age = getAgeAtTest(a.birthday, r.test_date);
           const isMSAge = age !== null && age < 15;
-          const entry = { name: `${a.first_name} ${(a.last_name || '').charAt(0)}`, value: val, estimated: !!r.estimated };
+          const entry = { name: `${a.first_name} ${(a.last_name || '').charAt(0)}`, value: val, estimated: !!r.estimated, girlOnBoys };
           records[test.id]['hs'].push(entry);
           if (isMSAge) records[test.id]['ms'].push(entry);
         });
@@ -3046,7 +3063,7 @@ function RecordBoardPage({ athletes, results, testDefs, getTestById, autoTvMode,
 
   const renderTestCard = (test, records, isTv) => {
     const hs = records[test.id]?.hs || []; const ms = records[test.id]?.ms || [];
-    const renderRows = (list) => list.length > 0 ? list.map((r, i) => (<div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 6px', margin: '2px 0', borderRadius: 4, ...(i === 0 ? { background: 'linear-gradient(90deg, rgba(200,150,62,0.3) 0%, rgba(200,150,62,0.05) 100%)', borderLeft: '3px solid #C8963E' } : {}) }}><span style={{ fontWeight: 600, fontSize: isTv ? 13 : 14, color: i === 0 ? '#C8963E' : '#e8e8e8' }}>{formatBoardValue(test, r.value)}{r.estimated && <span style={{ fontSize: 9, color: '#FFA500', fontWeight: 700, marginLeft: 4, verticalAlign: 'top' }}>est</span>}</span><span style={{ color: '#888', fontSize: isTv ? 12 : 13, maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</span></div>)) : <div style={{ color: '#444', textAlign: 'center', fontSize: 13, padding: 4 }}>—</div>;
+    const renderRows = (list) => list.length > 0 ? list.map((r, i) => (<div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 6px', margin: '2px 0', borderRadius: 4, ...(i === 0 ? { background: 'linear-gradient(90deg, rgba(200,150,62,0.3) 0%, rgba(200,150,62,0.05) 100%)', borderLeft: '3px solid #C8963E' } : {}) }}><span style={{ fontWeight: 600, fontSize: isTv ? 13 : 14, color: i === 0 ? '#C8963E' : '#e8e8e8' }}>{formatBoardValue(test, r.value)}{r.estimated && <span style={{ fontSize: 9, color: '#FFA500', fontWeight: 700, marginLeft: 4, verticalAlign: 'top' }}>est</span>}</span><span style={{ color: r.girlOnBoys ? '#ff6ec7' : '#888', fontSize: isTv ? 12 : 13, maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</span></div>)) : <div style={{ color: '#444', textAlign: 'center', fontSize: 13, padding: 4 }}>—</div>;
     return (<div key={test.id} style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 10, padding: isTv ? 10 : 12, border: '1px solid rgba(255,255,255,0.1)' }}><div style={{ textAlign: 'center', fontSize: isTv ? 15 : 16, fontWeight: 700, paddingBottom: 8, marginBottom: 8, borderBottom: '2px solid #C8963E', letterSpacing: 1 }}>{test.name}</div><div style={{ fontSize: 11, color: '#00d4ff', textAlign: 'center', fontWeight: 700, letterSpacing: 1, marginBottom: 4 }}>15+</div>{renderRows(hs)}<div style={{ fontSize: 11, color: '#00d4ff', textAlign: 'center', fontWeight: 700, letterSpacing: 1, marginTop: 8, marginBottom: 4 }}>14 & UNDER</div>{renderRows(ms)}</div>);
   };
 
